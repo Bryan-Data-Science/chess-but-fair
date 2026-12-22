@@ -551,3 +551,177 @@ aside button,
     animation: none !important;
   }
 }
+.settings h4 {
+  margin: 0;
+}
+.settings h3 {
+  margin-top: 0;
+}
+.clockOptions,
+.clockInputs,
+.armies > div,
+.tray {
+  display: grid;
+  gap: 5px;
+  align-items: center;
+}
+.clockOptions {
+  grid-template-columns: 1fr 1fr 1fr 1fr 1.55fr 1fr;
+  margin: 8px 0 15px;
+}
+.layout .clockOptions button {
+  padding: 9px 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.clockInputs {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.clockInputs label {
+  font-size: 12px;
+  margin: 0 0 6px;
+}
+.clockInputs + small {
+  font-size: 12px;
+  margin-bottom: 14px;
+}
+.assist {
+  border-bottom: 1px solid var(--line);
+}
+.assist:last-child {
+  border-bottom: none;
+}
+.assistRow,
+.limits {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.layout .assistRow button {
+  background: none;
+  border: 0;
+  padding: 9px 0;
+}
+.assistRow [role="switch"] {
+  flex: 1;
+  justify-content: flex-start;
+  text-align: left;
+  font-weight: 650;
+}
+.switch {
+  width: 32px;
+  height: 19px;
+  border-radius: 30px;
+  background: var(--muted);
+  display: flex;
+  align-items: center;
+  padding: 3px;
+  flex: none;
+}
+.switch:after {
+  content: "";
+  width: 13px;
+  height: 13px;
+  background: var(--card);
+  border-radius: 50%;
+}
+[aria-checked="true"] .switch {
+  background: var(--accent);
+  justify-content: flex-end;
+}
+.help {
+  position: relative;
+}
+.help svg {
+  width: 17px;
+  height: 17px;
+  color: var(--muted);
+}
+.help [role="tooltip"] {
+  display: none;
+  position: absolute;
+  right: -6px;
+  bottom: 100%;
+  width: 215px;
+  padding: 12px 14px;
+  background: var(--ink);
+  color: var(--bg);
+  font-size: 13px;
+  font-weight: 550;
+  border-radius: 9px;
+  z-index: 5;
+}
+.help:is(:hover, :focus-within) [role="tooltip"] {
+  display: block;
+}
+.limits label {
+  margin: 0 0 10px;
+  font-size: 13px;
+  min-width: 0;
+}
+.limits select {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 9px;
+}
+.armies > div {
+  grid-template-columns: repeat(4, 1fr);
+  gap: 9px;
+}
+.layout .armies button {
+  padding: 12px 5px;
+}
+.tray {
+  grid-template-columns: repeat(6, 1fr);
+  margin: 8px 0;
+}
+.layout .tray button {
+  display: block;
+  padding: 4px;
+  aspect-ratio: 1;
+  background: #e1e9de;
+  touch-action: none;
+}
+.layout .tray button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 3px #04785e;
+}
+.tray button > div {
+  height: 100%;
+  width: 100%;
+}
+.layout aside .row {
+  margin-top: 8px;
+}
+.layout aside [role="status"] {
+  color: var(--accent);
+  font-size: 14px;
+  margin-top: 8px;
+}
+dialog {
+  background: var(--card);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  max-width: min(410px, 90vw);
+  padding: 24px;
+}
+dialog::backdrop {
+  background: #102c29a6;
+}
+dialog .actions {
+  justify-content: flex-end;
+  margin-bottom: 0;
+}
+dialog button {
+  min-width: 82px;
+}
+@media (max-width: 960px) {
+  .armies > div {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+.layout .tray button svg {
+  width: 100%;
+  height: 100%;
+}

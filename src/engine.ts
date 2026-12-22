@@ -78,3 +78,83 @@ export async function analyse(
     w.postMessage("isready");
   });
 }
+
+// Publish only complete MultiPV iterations. Partial results can mix depths
+// and make a move look worse than the best alternative by mistake.
+export function collectIteration(
+  roots: string[],
+  publish: (ranked: Score[]) => void,
+) {
+  const legal = new Set(roots);
+  const lines = new Map<string, Score>();
+  let depth = 0;
+  return (line: string) => {
+    const info = line.match(
+      /^info depth (\d+) .*?score (cp|mate) (-?\d+) .*?\bpv (\w+)/,
+    );
+    if (
+      !info ||
+      !legal.has(info[4]) ||
+      +info[1] < Math.max(5, depth) ||
+      /upperbound|lowerbound/.test(line)
+    )
+      return;
+    if (+info[1] > depth) {
+      lines.clear();
+      depth = +info[1];
+    }
+    lines.set(info[4], score(info[4], info[2], +info[3]));
+    if (lines.size === legal.size) {
+      publish([...lines.values()].sort((a, b) => b.cp - a.cp));
+      lines.clear();
+    }
+  };
+}
+
+// The foreground hint worker can be cancelled independently of the shield.
+export function watchPosition(
+  fen: string,
+  roots: string[],
+  publish: (ranked: Score[]) => void,
+  unavailable: () => void,
+) {
+  let w: Worker;
+  try {
+    w = new Worker("/stockfish-18-lite-single.js");
+  } catch {
+    unavailable();
+    return;
+  }
+  let active = true,
+    ready = false;
+  const collect = collectIteration(roots, (ranked) => {
+    ready = true;
+    publish(ranked);
+  });
+  const timer = setTimeout(() => finish(true), 15000);
+  function finish(report = false) {
+    if (!active) return;
+    active = false;
+    clearTimeout(timer);
+    w.terminate();
+    if (report && !ready) unavailable();
+  }
+  w.onerror = () => finish(true);
+  w.onmessage = ({ data }) => {
+    if (!active) return;
+    const line = String(data);
+    if (line === "readyok") {
+      w.postMessage("setoption name MultiPV value " + roots.length);
+      w.postMessage("position fen " + fen);
+      // Deepen while the player thinks, then keep the last complete result.
+      const budget = navigator.hardwareConcurrency <= 4 ? 3000 : 6500;
+      w.postMessage(
+        "go movetime " + budget + " searchmoves " + roots.join(" "),
+      );
+    } else if (line.startsWith("bestmove")) finish(true);
+    else collect(line);
+  };
+  w.postMessage("uci");
+  w.postMessage("isready");
+  return () => finish();
+}

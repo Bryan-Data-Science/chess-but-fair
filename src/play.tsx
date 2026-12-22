@@ -26,7 +26,7 @@ import {
   type Mode,
 } from "./game.ts";
 import { Setup, colors, event, guest } from "./setup.tsx";
-import { analyse, unsafe, stop } from "./engine.ts";
+import { analyse, unsafe, stop, watchPosition, type Score } from "./engine.ts";
 type Person = { name: string; rating: string; id: string; approved: boolean };
 interface Snapshot {
   game: Game;
@@ -339,7 +339,11 @@ export function Play({
                 (m) =>
                   m +
                   " " +
-                  count(p.uses[m] - (g.used[k][m] || 0)) +
+                  count(
+                    p.uses[m] === 86400
+                      ? 86400
+                      : p.uses[m] - (g.used[k][m] || 0),
+                  ) +
                   (m === "Shield"
                     ? " (" +
                       p.loss +
@@ -739,6 +743,30 @@ function Board({
     </div>
   );
 }
+function BlunderDialog({ answer }: { answer: (yes: boolean) => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    ref.current?.showModal();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      aria-labelledby="confirm-blunder"
+      onCancel={() => answer(false)}
+    >
+      <h3 id="confirm-blunder">
+        Stockfish thinks this is a blunder, are you sure you'd like to make this
+        move?
+      </h3>
+      <div className="actions">
+        <button onClick={() => answer(false)}>No</button>
+        <button className="primary" onClick={() => answer(true)}>
+          Yes
+        </button>
+      </div>
+    </dialog>
+  );
+}
 function Turn({
   g,
   enabled,
@@ -761,7 +789,34 @@ function Turn({
     [busy, wait] = useState(false),
     [promotion, promote] = useState(""),
     [warning, confirmMove] = useState(""),
-    [failed, fail] = useState(false);
+    [confirming, ask] = useState("");
+  const vetoFailed = useRef(false);
+  const blocked = useRef(new Set<string>());
+  const scores = useRef<Score[]>([]);
+  const [ready, markReady] = useState(false);
+  const fen = c.fen();
+  const roots = moves.map((m) => m.lan).join(" ");
+  const shield =
+    !!p.uses.Shield &&
+    (p.uses.Shield > (g.used[s].Shield || 0) || g.seen.includes(s + "Shield"));
+  const analyseTurn = enabled && moves.length > 1 && (shield || !!p.veto);
+  useEffect(() => {
+    scores.current = [];
+    markReady(false);
+    if (!analyseTurn) return;
+    return watchPosition(
+      fen,
+      roots.split(" "),
+      (ranked) => {
+        if (!scores.current.length) markReady(true);
+        scores.current = ranked;
+      },
+      () =>
+        tell(
+          "Background analysis unavailable. Blunder Shield will let moves through.",
+        ),
+    );
+  }, [analyseTurn, fen, roots]);
   const alive = useRef(true);
   useEffect(
     () => () => {
@@ -802,10 +857,7 @@ function Turn({
     try {
       await fn();
     } catch {
-      fail(true);
-      tell(
-        "Stockfish unavailable. Retry a hint or play without engine checks.",
-      );
+      tell("Hint unavailable. Try again or play a move.");
     } finally {
       wait(false);
     }
@@ -827,34 +879,53 @@ function Turn({
     }
     promote("");
     confirmMove("");
-    const commit = () => send({ type: "move", move });
-    const shield = left("Shield") && !seen("Shield");
-    if (failed || (!p.veto && !shield) || moves.length === 1) return commit();
-    void engine(async () => {
-      const ranked = await analyse(
-        c.fen(),
-        moves.map((m) => m.lan),
+    if (blocked.current.has(move)) {
+      select("");
+      ask(move);
+      return;
+    }
+    const ranked = scores.current;
+    const veto = Math.min(p.veto, moves.length - 1);
+    // A separately configured veto still needs a ranking. Never start a
+    // search on a move attempt solely for Blunder Shield.
+    if (veto && !ranked.length && !vetoFailed.current) {
+      void engine(async () => {
+        try {
+          const top = await analyse(fen, roots.split(" "), veto);
+          if (!alive.current) return;
+          if (top.some((x) => x.move === move)) {
+            tell("Engine veto. Try another move.");
+            select("");
+          } else send({ type: "move", move });
+        } catch {
+          vetoFailed.current = true;
+          tell("Veto unavailable. Retry your move.");
+        }
+      });
+      return;
+    }
+    if (ranked.slice(0, veto).some((x) => x.move === move)) {
+      tell("Engine veto. Try another move.");
+      select("");
+      return;
+    }
+    const best = ranked[veto],
+      attempt = ranked.find((x) => x.move === move);
+    if (shield && best && attempt && unsafe(best, attempt, p.loss, p.mate)) {
+      if (!seen("Shield") && !blocked.current.size) use("Shield");
+      blocked.current.add(move);
+      select("");
+      tell(
+        p.block
+          ? "Blunder Shield stopped " +
+              move +
+              ". Try a different move or repeat it to confirm."
+          : "Shield warning. This move loses ground.",
       );
-      if (!alive.current) return;
-      const veto = Math.min(p.veto, moves.length - 1);
-      if (ranked.slice(0, veto).some((x) => x.move === move)) {
-        tell("Engine veto. Try another move.");
-        return;
-      }
-      const best = ranked[veto],
-        attempt = ranked.find((x) => x.move === move);
-      if (shield && best && attempt && unsafe(best, attempt, p.loss, p.mate)) {
-        use("Shield");
-        tell(
-          p.block
-            ? "Shield blocked a blunder. Choose again."
-            : "Shield warning. This move loses ground.",
-        );
-        if (!p.block) confirmMove(move);
-        return;
-      }
-      commit();
-    });
+      if (!p.block) confirmMove(move);
+      return;
+    }
+    send({ type: "move", move });
   }
   function hint(m: Mode) {
     if ((m === "Square" || m === "Quality") && !selected) {
@@ -1041,6 +1112,13 @@ function Turn({
       {enabled && (
         <>
           <div role="status">
+            {!note && shield && moves.length > 1 && (
+              <small>
+                {ready
+                  ? "Shield ready"
+                  : "Shield warming up · Quick moves play immediately"}
+              </small>
+            )}
             {note}
             {busy && <button onClick={stop}>Cancel</button>}
           </div>
@@ -1053,6 +1131,14 @@ function Turn({
                 </button>
               ))}
             </div>
+          )}
+          {confirming && (
+            <BlunderDialog
+              answer={(yes) => {
+                if (yes) send({ type: "move", move: confirming });
+                ask("");
+              }}
+            />
           )}
           {warning && (
             <button onClick={() => send({ type: "move", move: warning })}>
@@ -1068,7 +1154,7 @@ function Turn({
                   disabled={busy || seen(m) || !left(m)}
                   onClick={() => hint(m)}
                 >
-                  {m} · {count(left(m))}
+                  {m} · {count(p.uses[m] === 86400 ? 86400 : left(m))}
                 </button>
               ))}
           </div>

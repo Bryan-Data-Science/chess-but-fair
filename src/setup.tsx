@@ -1,15 +1,16 @@
-import { useEffect, useState } from "react";
-import { Chessboard } from "react-chessboard";
+import { useEffect, useState, useId } from "react";
+import { Chessboard, ChessboardProvider, SparePiece } from "react-chessboard";
+import { armies, armyPosition, placePiece, clearPiece } from "./positions.ts";
 import { DEFAULT_POSITION, type Square } from "chess.js";
-import { ArrowLeft, Copy } from "lucide-react";
+import { ArrowLeft, Copy, Info } from "lucide-react";
 import {
   modes,
-  remove,
   normalize,
   start,
   schema,
   type Config,
   type Side,
+  type Mode,
 } from "./game.ts";
 export const colors = {
   darkSquareStyle: { backgroundColor: "#559b86" },
@@ -44,6 +45,55 @@ function NumberField({
     </label>
   );
 }
+const clockOptions = [1, 3, 5, 10, 15, 30];
+const assistance: Record<Mode, [string, string]> = {
+  Piece: [
+    "Piece hint",
+    "Highlights the piece Stockfish recommends moving. You choose where it goes.",
+  ],
+  Square: ["Square hint", "Select a piece to see its strongest destination."],
+  "Best move": [
+    "Best move",
+    "Highlights both squares of the recommended move.",
+  ],
+  Quality: [
+    "Move quality",
+    "Select a piece to compare its destinations by color and symbol.",
+  ],
+  Threats: [
+    "Threat detector",
+    "Shows attacked pieces and flags likely material losses.",
+  ],
+  Lifeline: ["Engine lifeline", "Lets Stockfish play a move for you."],
+  Shield: [
+    "Blunder Shield",
+    "Checks moves in the background. Quick moves go through if analysis isn’t ready. Repeat a blocked move to confirm.",
+  ],
+  Takeback: [
+    "Takeback",
+    "Undo your last move, including your opponent’s reply if they have moved.",
+  ],
+};
+const unlimited = 86400;
+function Tip({ name, text }: { name: string; text: string }) {
+  const id = useId();
+  return (
+    <span className="help">
+      <button
+        type="button"
+        className="plain"
+        aria-label={"About " + name}
+        aria-describedby={id}
+        onClick={(e) => e.currentTarget.focus()}
+      >
+        <Info />
+      </button>
+      <span id={id} role="tooltip">
+        {text}
+      </span>
+    </span>
+  );
+}
 function Player({
   p,
   label,
@@ -56,72 +106,176 @@ function Player({
   advanced: boolean;
 }) {
   const set = (v: Partial<Side>) => update({ ...p, ...v });
+  const minutes = Math.floor(p.seconds / 60),
+    seconds = p.seconds % 60;
+  const timeLabel = !p.seconds
+    ? "Unlimited"
+    : minutes +
+      ":" +
+      String(seconds).padStart(2, "0") +
+      (p.inc ? " +" + p.inc : "");
+  const [previous, remember] = useState<Partial<Record<Mode, number>>>({});
+  function uses(m: Mode, n: number) {
+    if (!n) remember({ ...previous, [m]: p.uses[m] });
+    set({ uses: { ...p.uses, [m]: n } });
+  }
   return (
-    <section className="panel">
+    <section className="panel settings" aria-label={label}>
       <h3>{label}</h3>
-      <div className="fields">
-        <NumberField
-          label="Time (sec, 0 = ∞)"
-          n={p.seconds}
-          change={(seconds) => set({ seconds })}
-        />
-        <NumberField
-          label="Increment (sec)"
-          n={p.inc}
-          change={(inc) => set({ inc })}
-        />
+      <div className="row">
+        <h4>Time</h4>
+        <small>{timeLabel}</small>
       </div>
-      <h4>Assistance uses</h4>
-      <small>0 off · 86400 unlimited</small>
-      <div className="fields">
-        {modes
-          .filter(
-            (m) => advanced || ["Best move", "Shield"].includes(m) || p.uses[m],
-          )
-          .map((m) => (
-            <NumberField
-              key={m}
-              label={m}
-              n={p.uses[m]}
-              change={(n) => set({ uses: { ...p.uses, [m]: n } })}
-            />
-          ))}
+      <div className="clockOptions">
+        {clockOptions.map((min) => {
+          const inc = min === 15 ? 10 : 0;
+          return (
+            <button
+              key={min}
+              aria-pressed={p.seconds === min * 60 && p.inc === inc}
+              onClick={() => set({ seconds: min * 60, inc })}
+            >
+              {inc ? "15+10" : min}
+            </button>
+          );
+        })}
       </div>
-      {!!p.uses.Shield && (
+      {advanced && (
         <>
-          <NumberField
-            label="Shield loss (pawns)"
-            n={p.loss}
-            change={(loss) => set({ loss })}
-          />
-          <label>
-            <input
-              type="checkbox"
-              checked={p.block}
-              onChange={() => set({ block: !p.block })}
-            />{" "}
-            Block instead of warn
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              checked={p.mate}
-              onChange={() => set({ mate: !p.mate })}
-            />{" "}
-            Protect against mate
-          </label>
+          <div className="clockInputs">
+            <NumberField
+              label="Minutes"
+              n={minutes}
+              change={(n) =>
+                set({
+                  seconds: Math.min(
+                    86400,
+                    Math.max(0, Math.trunc(n)) * 60 + seconds,
+                  ),
+                })
+              }
+            />
+            <NumberField
+              label="Seconds"
+              n={seconds}
+              change={(n) =>
+                set({
+                  seconds: Math.min(
+                    86400,
+                    minutes * 60 + Math.min(59, Math.max(0, Math.trunc(n))),
+                  ),
+                })
+              }
+            />
+            <NumberField
+              label="Increment"
+              n={p.inc}
+              change={(inc) => set({ inc })}
+            />
+          </div>
+          <small>
+            Set minutes and seconds to 0 for unlimited time. Increment adds
+            seconds per move.
+          </small>
         </>
       )}
-      {!!p.uses.Takeback && (
-        <label>
-          <input
-            type="checkbox"
-            checked={p.approval}
-            onChange={() => set({ approval: !p.approval })}
-          />{" "}
-          Require approval
-        </label>
-      )}
+      <h4>Assistance</h4>
+      {modes.map((m) => {
+        const [name, text] = assistance[m],
+          n = p.uses[m];
+        return (
+          <div className="assist" key={m}>
+            <div className="assistRow">
+              <button
+                role="switch"
+                aria-checked={!!n}
+                aria-label={name}
+                onClick={() => uses(m, n ? 0 : previous[m] || unlimited)}
+              >
+                <span className="switch" />
+                {name}
+              </button>
+              <Tip name={name} text={text} />
+            </div>
+            {advanced && !!n && (
+              <div className="limits">
+                <label>
+                  Uses
+                  <select
+                    aria-label={name + " uses"}
+                    value={[1, 3, 5, 10, unlimited].includes(n) ? n : "custom"}
+                    onChange={(e) =>
+                      uses(m, e.target.value === "custom" ? 2 : +e.target.value)
+                    }
+                  >
+                    <option value={unlimited}>Unlimited</option>
+                    {[1, 3, 5, 10].map((x) => (
+                      <option key={x}>{x}</option>
+                    ))}
+                    <option value="custom">Custom</option>
+                  </select>
+                </label>
+                {n !== unlimited && (
+                  <label>
+                    Count
+                    <input
+                      type="number"
+                      aria-label={name + " count"}
+                      min={1}
+                      max={unlimited - 1}
+                      defaultValue={n}
+                      key={n}
+                      onBlur={(e) => {
+                        const value = Math.max(
+                          1,
+                          Math.min(unlimited - 1, Math.floor(+e.target.value)),
+                        );
+                        e.target.value = String(value);
+                        uses(m, value);
+                      }}
+                    />
+                  </label>
+                )}
+              </div>
+            )}
+            {advanced && m === "Shield" && !!n && (
+              <>
+                <NumberField
+                  label="Shield loss (pawns)"
+                  n={p.loss}
+                  change={(loss) => set({ loss })}
+                />
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={p.block}
+                    onChange={() => set({ block: !p.block })}
+                  />{" "}
+                  Block instead of warn
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={p.mate}
+                    onChange={() => set({ mate: !p.mate })}
+                  />{" "}
+                  Protect against mate
+                </label>
+              </>
+            )}
+            {advanced && m === "Takeback" && !!n && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={p.approval}
+                  onChange={() => set({ approval: !p.approval })}
+                />{" "}
+                Require approval
+              </label>
+            )}
+          </div>
+        );
+      })}
       {advanced && (
         <>
           <NumberField
@@ -151,6 +305,98 @@ function Player({
     </section>
   );
 }
+function Editor({
+  fen,
+  advanced,
+  change,
+  tell,
+}: {
+  fen: string;
+  advanced: boolean;
+  change: (fen: string) => void;
+  tell: (message: string) => void;
+}) {
+  const [chosen, choose] = useState("");
+  function edit(square: string, piece?: string, from?: string) {
+    try {
+      const sq = square as Square;
+      if (piece) change(placePiece(fen, piece, sq, from as Square | undefined));
+      else change(clearPiece(fen, sq));
+      choose("");
+      return true;
+    } catch (e) {
+      tell(String(e));
+      return false;
+    }
+  }
+  function tray(color: "w" | "b") {
+    return (
+      <div className="tray">
+        {["King", "Queen", "Rook", "Bishop", "Knight", "Pawn"].map(
+          (name, i) => {
+            const piece = color + "KQRBNP"[i];
+            const label =
+              (color === "w" ? "White " : "Black ") + name.toLowerCase();
+            return (
+              <button
+                key={piece}
+                type="button"
+                aria-label={label}
+                aria-pressed={chosen === piece}
+                title={label}
+                onClick={() => choose(chosen === piece ? "" : piece)}
+              >
+                <SparePiece pieceType={piece} />
+              </button>
+            );
+          },
+        )}
+      </div>
+    );
+  }
+  return (
+    <>
+      <ChessboardProvider
+        options={{
+          ...colors,
+          position: fen,
+          allowDragging: advanced,
+          allowDrawingArrows: false,
+          onSquareClick: ({ square }) =>
+            edit(square, advanced ? chosen : undefined),
+          onPieceDrop: ({ piece, sourceSquare, targetSquare }) =>
+            !!targetSquare &&
+            edit(
+              targetSquare,
+              piece.pieceType,
+              piece.isSparePiece ? undefined : sourceSquare,
+            ),
+        }}
+      >
+        {advanced && tray("b")}
+        <div className="board">
+          <Chessboard />
+        </div>
+        {advanced && tray("w")}
+      </ChessboardProvider>
+      <div className="row">
+        <small>
+          {advanced
+            ? "Drag or select a piece to place it. Tap a board piece to remove it."
+            : "Tap pieces to remove them."}
+        </small>
+        <button
+          onClick={() => {
+            choose("");
+            change(DEFAULT_POSITION);
+          }}
+        >
+          Reset
+        </button>
+      </div>
+    </>
+  );
+}
 export function Setup({
   initial,
   local,
@@ -173,12 +419,17 @@ export function Setup({
     [advanced, expand] = useState(false),
     [busy, wait] = useState(false),
     [fen, position] = useState(c.fen);
+  const [draft, setDraft] = useState("");
   const [saved, save] = useState<Record<string, Config>>(() =>
     JSON.parse(localStorage.cbfPresets || "{}"),
   );
   const set = (v: Partial<Config>) => change({ ...c, ...v });
   const swap = (white: boolean) => {
     if (c.white === white) return;
+    if (draft) {
+      set({ white });
+      return;
+    }
     const source = c.fen.split(" ");
     if (
       source
@@ -201,6 +452,8 @@ export function Setup({
       try {
         start(next);
         position(next);
+        setDraft("");
+        tell("");
         set({ white, fen: next });
         return;
       } catch {
@@ -211,10 +464,25 @@ export function Setup({
   };
   const board = (f: string) => {
     start(f);
+    setDraft("");
     set({ fen: f });
     position(f);
     tell("");
   };
+  function preview(f: string) {
+    try {
+      board(f);
+    } catch (error) {
+      // Keep incomplete edits visible but out of playable and shared configs.
+      setDraft(f);
+      position(f);
+      tell(
+        error instanceof Error && error.message === "Too many pieces"
+          ? "Remove a piece to finish. Each side can have up to 16 pieces and 8 pawns."
+          : String(error),
+      );
+    }
+  }
   useEffect(() => {
     let live = true;
     status("");
@@ -376,47 +644,32 @@ export function Setup({
               />
             ))}
           </div>
+          <section className="armies">
+            <h3>Board presets</h3>
+            <div>
+              {Object.entries(armies).map(([name, type]) => {
+                const f = armyPosition(type);
+                return (
+                  <button
+                    key={name}
+                    aria-pressed={!draft && c.fen === f}
+                    onClick={() => board(c.fen === f ? DEFAULT_POSITION : f)}
+                  >
+                    Only {name.toLowerCase()}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
         </div>
         <aside>
-          <div className="board">
-            <Chessboard
-              options={{
-                ...colors,
-                position: c.fen,
-                allowDragging: false,
-                onSquareClick: ({ square }) => {
-                  try {
-                    board(remove(c.fen, square as Square));
-                  } catch (e) {
-                    tell(String(e));
-                  }
-                },
-              }}
-            />
-          </div>
-          <p>Tap pieces to remove them.</p>
-          <div className="actions">
-            {["Pawn", "Knight", "Bishop", "Rook", "Queen", "Reset"].map(
-              (x, i) => (
-                <button
-                  key={x}
-                  onClick={() =>
-                    board(
-                      i === 5
-                        ? DEFAULT_POSITION
-                        : remove(
-                            DEFAULT_POSITION,
-                            ("ebcad"[i] +
-                              (c.white ? (i ? 1 : 2) : i ? 8 : 7)) as Square,
-                          ),
-                    )
-                  }
-                >
-                  {x}
-                </button>
-              ),
-            )}
-          </div>
+          <Editor
+            fen={draft || c.fen}
+            advanced={advanced}
+            change={preview}
+            tell={tell}
+          />
+          <p role="status">{notice}</p>
           {advanced && (
             <>
               <label>
@@ -438,6 +691,7 @@ export function Setup({
           )}
           <div className="actions">
             <button
+              disabled={!!draft}
               onClick={() => {
                 const title = prompt("Preset name")?.trim();
                 if (!title) return;
@@ -457,6 +711,8 @@ export function Setup({
                   const preset = schema.parse(saved[e.target.value]);
                   change({ ...preset, title: c.title });
                   position(preset.fen);
+                  setDraft("");
+                  tell("");
                 }}
               >
                 <option value="" disabled>
@@ -468,6 +724,7 @@ export function Setup({
               </select>
             )}
             <button
+              disabled={!!draft}
               onClick={async () => {
                 await navigator.clipboard.writeText(
                   location.origin +
@@ -481,8 +738,11 @@ export function Setup({
               Share
             </button>
           </div>
-          <p role="status">{notice}</p>
-          <button className="primary wide" disabled={busy} onClick={submit}>
+          <button
+            className="primary wide"
+            disabled={busy || !!draft}
+            onClick={submit}
+          >
             {adjust
               ? "Apply odds"
               : offline
