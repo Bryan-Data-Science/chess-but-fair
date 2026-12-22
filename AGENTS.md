@@ -1,0 +1,2 @@
+# Chess but Fair
+Make unequal matches fun in seconds without registration. Keep local play independent of the network. Use strict TypeScript, React and Vite. Keep rules in shared pure transitions and validate every remote command in a per-code Durable Object. Never expose credentials in public snapshots or links. Keep engine calculations in browser workers. Use accessible controls, reduced motion and responsive layouts. Run npm run check, npm test and npm run build before shipping.
